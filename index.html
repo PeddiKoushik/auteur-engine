@@ -90,6 +90,15 @@ main{position:relative;z-index:1;padding:40px 48px;max-width:1440px;margin:0 aut
 .progress-current{font-size:13px;color:var(--text);max-width:400px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 #dashboard-section{display:none;}
 
+/* ── TMDb ID FALLBACK (v10.7) ── */
+.tmdb-id-toggle{background:none;border:none;color:var(--accent);font-family:var(--font-mono);font-size:11px;cursor:pointer;padding:0;margin-top:14px;}
+.tmdb-id-toggle:hover{text-decoration:underline;}
+.tmdb-hint{font-size:10.5px;color:var(--muted);line-height:1.6;margin-top:6px;}
+.tmdb-hint.warn{color:#c25e00;}
+.tmdb-hint strong{color:var(--text);font-weight:600;}
+.no-tmdb-btn{background:rgba(255,149,0,.08);border:1px solid rgba(255,149,0,.35);color:#c25e00;font-family:var(--font-mono);font-size:9.5px;letter-spacing:0.2px;padding:3px 9px;border-radius:980px;cursor:pointer;white-space:nowrap;}
+.no-tmdb-btn:hover{background:rgba(255,149,0,.16);}
+
 /* ── THEATRE TOGGLE INSIDE LOG PANEL ── */
 .theatre-toggle-row{display:flex;align-items:center;gap:10px;margin-top:18px;padding-top:18px;border-top:1px solid var(--border);}
 .theatre-toggle-row input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent);cursor:pointer;}
@@ -237,6 +246,7 @@ tr:hover td{background:rgba(255,255,255,.02);}
 .tags-input-row input:focus{border-color:var(--accent);}
 .tag-add-btn{background:transparent;border:1px solid var(--accent);color:var(--accent);font-family:var(--font-mono);font-size:10px;letter-spacing:0.3px;text-transform:uppercase;padding:9px 16px;border-radius:8px;cursor:pointer;white-space:nowrap;transition:background .2s;}
 .tag-add-btn:hover{background:rgba(0,113,227,.1);}
+.tag-add-btn:disabled{opacity:.4;cursor:not-allowed;}
 .tags-list{display:flex;flex-wrap:wrap;gap:6px;min-height:28px;}
 .tag-chip{display:inline-flex;align-items:center;gap:6px;background:rgba(0,113,227,.08);border:1px solid rgba(0,113,227,.25);color:var(--accent);font-family:var(--font-mono);font-size:10px;letter-spacing:0.2px;padding:4px 10px;border-radius:8px;}
 .tag-chip-remove{background:transparent;border:none;color:rgba(0,113,227,.5);cursor:pointer;font-size:14px;line-height:1;padding:0;transition:color .15s;}
@@ -398,7 +408,7 @@ header{box-shadow:0 1px 0 rgba(0,0,0,.05);}
   <div class="header-right">
     <span id="key-chip" class="key-chip unset" onclick="promptApiKey()">TMDb Key</span>
     <span id="map-key-chip" class="key-chip unset" onclick="promptMapKey()" title="Free CARTO basemap key">Map Key</span>
-    <span class="header-tag">Cinema Intelligence v10.6</span>
+    <span class="header-tag">Cinema Intelligence v10.7</span>
   </div>
 </header>
 
@@ -435,6 +445,13 @@ header{box-shadow:0 1px 0 rgba(0,0,0,.05);}
             <div class="log-field"><label for="log-date">Watch Date</label><input type="date" id="log-date"/></div>
             <div class="log-field"><label for="log-time">Watch Time <span style="opacity:.5">(optional)</span></label><input type="time" id="log-time"/></div>
             <div class="log-field"><label for="log-rating">Rating (0–10)</label><input type="number" id="log-rating" min="0" max="10" step="0.5" placeholder="7.5"/></div>
+          </div>
+
+          <button type="button" class="tmdb-id-toggle" onclick="toggleLogTmdbField()">Can't find it by title? Use a TMDb ID instead</button>
+          <div class="log-field" id="log-tmdb-field" style="display:none;margin-top:10px;">
+            <label for="log-tmdb-id">TMDb ID or link <span style="opacity:.5">(an IMDb ID also works)</span></label>
+            <input type="text" id="log-tmdb-id" placeholder="e.g. 273481  or  themoviedb.org/movie/273481-sicario  or  tt3397884"/>
+            <div class="tmdb-hint" id="log-tmdb-hint"></div>
           </div>
 
           <div class="theatre-toggle-row">
@@ -784,6 +801,14 @@ header{box-shadow:0 1px 0 rgba(0,0,0,.05);}
     <div class="modal-body">
       <div class="modal-fields">
         <div class="modal-field full"><label for="edit-title">Title</label><input type="text" id="edit-title" placeholder="Film title"/></div>
+        <div class="modal-field full">
+          <label for="edit-tmdb-id">TMDb ID or link <span style="opacity:.5">(an IMDb ID also works)</span></label>
+          <div class="tags-input-row">
+            <input type="text" id="edit-tmdb-id" placeholder="e.g. 273481  or  themoviedb.org/movie/273481-sicario" onkeydown="if(event.key==='Enter'){event.preventDefault();refetchFromTmdb();}"/>
+            <button type="button" class="tag-add-btn" id="edit-tmdb-btn" onclick="refetchFromTmdb()">Fetch details</button>
+          </div>
+          <div class="tmdb-hint" id="edit-tmdb-status"></div>
+        </div>
         <div class="modal-field"><label for="edit-date">Watch Date</label><input type="date" id="edit-date"/></div>
         <div class="modal-field"><label for="edit-time">Watch Time <span style="opacity:.5">(optional)</span></label><input type="time" id="edit-time"/></div>
         <div class="modal-field"><label for="edit-rating">Your Rating (0–10)</label><input type="number" id="edit-rating" min="0" max="10" step="0.5" placeholder="7.5"/></div>
@@ -954,11 +979,19 @@ let pendingWatchlistLink=null; // {id, addedOn} — set only while a watchlist i
 let selectedFormats=[];    // for the log form chip picker
 let logFormState={theatreId:null,isNewTheatre:false};
 let pinMap=null, pinMarker=null;
+let logInFlight=false;     // true while a film is being saved/imported (watchlist auto-clean waits for it)
+let logNoMatchAck=null;    // title the user already chose to save without TMDb details
 
 // ──────────────────────────────────────────────
 //  HELPERS
 // ──────────────────────────────────────────────
 const $ = id => document.getElementById(id);
+
+// SECURITY (v10.7): every piece of text that comes from you, Firestore, TMDb or the map search
+// goes through esc() before it is put on the page, so it is always shown as plain text and can
+// never run as code. jsArg() does the same for values passed to onclick="…" buttons.
+function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function jsArg(v){return esc(JSON.stringify(String(v??'')));}
 
 // ──────────────────────────────────────────────
 //  ICONS — thin-stroke inline SVGs (replaces emoji throughout)
@@ -1284,10 +1317,10 @@ function onTheatreQueryInput(){
   $('tlf-new-theatre-block').style.display='none';
   const dd=$('tlf-theatre-dropdown');
   if(!q){dd.style.display='none';dd.innerHTML='';return;}
-  const matches=theatresData.filter(t=>t.name.toLowerCase().includes(q)).slice(0,5);
-  let html=matches.map(t=>`<div class="tlf-dropdown-item" onclick="selectExistingTheatre('${t._id}')">${t.name} <span style="color:var(--muted)">· ${t.city}</span></div>`).join('');
+  const matches=theatresData.filter(t=>(t.name||'').toLowerCase().includes(q)).slice(0,5);
+  let html=matches.map(t=>`<div class="tlf-dropdown-item" onclick="selectExistingTheatre(${jsArg(t._id)})">${esc(t.name)} <span style="color:var(--muted)">· ${esc(t.city)}</span></div>`).join('');
   if(!matches.length){
-    html+=`<div class="tlf-dropdown-item add-new" onclick="markNewTheatre()">+ Add new theatre "${$('tlf-theatre-query').value.trim()}"</div>`;
+    html+=`<div class="tlf-dropdown-item add-new" onclick="markNewTheatre()">+ Add new theatre "${esc($('tlf-theatre-query').value.trim())}"</div>`;
   }
   dd.innerHTML=html;dd.style.display='block';
 }
@@ -1324,7 +1357,7 @@ async function geocodeTheatre(){
       return;
     }
     $('geo-results').innerHTML=results.map((r,i)=>
-      `<div class="geo-result" onclick="pickGeocodeResult(${i})">${r.display_name}</div>`
+      `<div class="geo-result" onclick="pickGeocodeResult(${i})">${esc(r.display_name)}</div>`
     ).join('');
     window._geoResults=results;
   }catch(e){
@@ -1378,7 +1411,7 @@ function onManualLatLngInput(){
 function renderFormatChips(){
   const row=$('format-chip-row');if(!row)return;
   row.innerHTML=formatOptions.map(f=>
-    `<div class="chip ${selectedFormats.includes(f)?'active':''}" onclick="toggleFormatChip('${f.replace(/'/g,"\\'")}')">${f}</div>`
+    `<div class="chip ${selectedFormats.includes(f)?'active':''}" onclick="toggleFormatChip(${jsArg(f)})">${esc(f)}</div>`
   ).join('');
 }
 function toggleFormatChip(f){
@@ -1443,10 +1476,10 @@ function onEditTheatreQueryInput(){
   $('et-new-theatre-block').style.display='none';
   const dd=$('et-theatre-dropdown');
   if(!q){dd.style.display='none';dd.innerHTML='';return;}
-  const matches=theatresData.filter(t=>t.name.toLowerCase().includes(q)).slice(0,5);
-  let html=matches.map(t=>`<div class="tlf-dropdown-item" onclick="selectExistingEditTheatre('${t._id}')">${t.name} <span style="color:var(--muted)">· ${t.city}</span></div>`).join('');
+  const matches=theatresData.filter(t=>(t.name||'').toLowerCase().includes(q)).slice(0,5);
+  let html=matches.map(t=>`<div class="tlf-dropdown-item" onclick="selectExistingEditTheatre(${jsArg(t._id)})">${esc(t.name)} <span style="color:var(--muted)">· ${esc(t.city)}</span></div>`).join('');
   if(!matches.length){
-    html+=`<div class="tlf-dropdown-item add-new" onclick="markNewEditTheatre()">+ Add new theatre "${$('et-theatre-query').value.trim()}"</div>`;
+    html+=`<div class="tlf-dropdown-item add-new" onclick="markNewEditTheatre()">+ Add new theatre "${esc($('et-theatre-query').value.trim())}"</div>`;
   }
   dd.innerHTML=html;dd.style.display='block';
 }
@@ -1478,7 +1511,7 @@ async function geocodeEditTheatre(){
       $('et-geo-results').innerHTML='<div style="font-size:11px;color:var(--muted);">No matches found. Try a shorter name, or drop a pin manually below.</div>';
       return;
     }
-    $('et-geo-results').innerHTML=results.map((r,i)=>`<div class="geo-result" onclick="pickEditGeocodeResult(${i})">${r.display_name}</div>`).join('');
+    $('et-geo-results').innerHTML=results.map((r,i)=>`<div class="geo-result" onclick="pickEditGeocodeResult(${i})">${esc(r.display_name)}</div>`).join('');
     window._etGeoResults=results;
   }catch(e){
     $('et-geo-status').textContent='';
@@ -1526,7 +1559,7 @@ function onManualEditLatLngInput(){
 function renderEditFormatChips(){
   const row=$('et-format-chip-row');if(!row)return;
   row.innerHTML=formatOptions.map(f=>
-    `<div class="chip ${etSelectedFormats.includes(f)?'active':''}" onclick="toggleEditFormatChip('${f.replace(/'/g,"\\'")}')">${f}</div>`
+    `<div class="chip ${etSelectedFormats.includes(f)?'active':''}" onclick="toggleEditFormatChip(${jsArg(f)})">${esc(f)}</div>`
   ).join('');
 }
 function toggleEditFormatChip(f){
@@ -1596,24 +1629,100 @@ async function saveTheatreVisitFromEdit(){
 const TMDB='https://api.themoviedb.org/3';
 const LANG_MAP={en:'English',fr:'French',es:'Spanish',de:'German',it:'Italian',ja:'Japanese',ko:'Korean',zh:'Chinese',pt:'Portuguese',ru:'Russian',hi:'Hindi',ar:'Arabic',fa:'Farsi',tr:'Turkish',sv:'Swedish',da:'Danish',nl:'Dutch',pl:'Polish',cs:'Czech',fi:'Finnish',nb:'Norwegian',hu:'Hungarian',ro:'Romanian',th:'Thai',id:'Indonesian',uk:'Ukrainian',he:'Hebrew',vi:'Vietnamese',bn:'Bengali',ta:'Tamil',ml:'Malayalam',te:'Telugu',mr:'Marathi',pa:'Punjabi',ur:'Urdu'};
 function langName(code){if(!code||code==='—')return'—';return LANG_MAP[code.toLowerCase()]||code.toUpperCase();}
-async function searchMovie(title,apiKey){const r=await fetch(`${TMDB}/search/movie?api_key=${apiKey}&query=${encodeURIComponent(title)}&include_adult=false`);if(!r.ok)throw new Error(`TMDb search ${r.status}`);return(await r.json()).results?.[0]||null;}
-async function getMovieDetails(id,apiKey){const r=await fetch(`${TMDB}/movie/${id}?api_key=${apiKey}`);if(!r.ok)throw new Error(`TMDb details ${r.status}`);return r.json();}
-async function getMovieCredits(id,apiKey){try{const r=await fetch(`${TMDB}/movie/${id}/credits?api_key=${apiKey}`);if(!r.ok)return null;const d=await r.json();return d.crew?.find(c=>c.job==='Director')?.name||null;}catch{return null;}}
 
-async function enrichMovieDoc(title,watch_date,watch_time,user_rating,source,apiKey){
-  const result=apiKey?await searchMovie(title,apiKey).catch(()=>null):null;
-  if(!result){
-    return {title,watch_date,watch_time,user_rating,genres:[],runtime:null,language:null,popularity:null,release_year:null,tmdb_rating:null,director:null,country:null,source};
+// "Sicario (2015)" → {name:"Sicario", year:"2015"}. TMDb's title search fails when the year is part of the title.
+function splitTitleYear(title){
+  const t=(title||'').trim();
+  const m=t.match(/^(.*?)\s*[\(\[]\s*((?:18|19|20)\d{2})\s*[\)\]]\s*$/);
+  return m&&m[1]?{name:m[1].trim(),year:m[2]}:{name:t,year:null};
+}
+async function tmdbSearch(query,apiKey,year){
+  let url=`${TMDB}/search/movie?api_key=${apiKey}&query=${encodeURIComponent(query)}&include_adult=false`;
+  if(year)url+=`&year=${year}`;
+  const r=await fetch(url);if(!r.ok)throw new Error(`TMDb search ${r.status}`);
+  return (await r.json()).results||[];
+}
+// Tries: title + year → title alone → exactly what you typed. Prefers a result from the right year.
+async function searchMovie(title,apiKey,year){
+  const parsed=splitTitleYear(title);
+  const y=year||parsed.year;
+  const attempts=[];
+  if(y)attempts.push([parsed.name,y]);
+  attempts.push([parsed.name,null]);
+  if(parsed.name!==(title||'').trim())attempts.push([(title||'').trim(),null]);
+  for(const [q,yr] of attempts){
+    if(!q)continue;
+    const res=await tmdbSearch(q,apiKey,yr);
+    if(res.length){
+      if(y&&!yr){const sameYear=res.find(r=>(r.release_date||'').startsWith(y));if(sameYear)return sameYear;}
+      return res[0];
+    }
   }
-  const [details,director]=await Promise.all([getMovieDetails(result.id,apiKey),getMovieCredits(result.id,apiKey)]);
+  return null;
+}
+// Understands: 273481 · themoviedb.org/movie/273481-sicario · tt3397884 · imdb.com/title/tt3397884
+function parseMovieIdInput(raw){
+  const s=(raw||'').trim();
+  if(!s)return null;
+  let m=s.match(/themoviedb\.org\/(?:[a-z-]+\/)?movie\/(\d+)/i); if(m)return{type:'tmdb',id:m[1]};
+  m=s.match(/\b(tt\d{5,})\b/i); if(m)return{type:'imdb',id:m[1].toLowerCase()};
+  if(/^\d+$/.test(s))return{type:'tmdb',id:s};
+  return{type:'invalid'};
+}
+async function resolveTmdbId(input,apiKey){
+  const p=parseMovieIdInput(input);
+  if(!p)return null;
+  if(p.type==='invalid')throw new Error("That doesn't look like a TMDb ID, a TMDb movie link or an IMDb ID (tt…).");
+  if(p.type==='tmdb')return p.id;
+  const r=await fetch(`${TMDB}/find/${p.id}?api_key=${apiKey}&external_source=imdb_id`);
+  if(!r.ok)throw new Error(`TMDb lookup failed (${r.status}).`);
+  const hit=(await r.json()).movie_results?.[0];
+  if(!hit)throw new Error(`TMDb has no film for IMDb ID ${p.id}.`);
+  return String(hit.id);
+}
+async function getMovieDetails(id,apiKey){const r=await fetch(`${TMDB}/movie/${id}?api_key=${apiKey}`);if(r.status===404)throw new Error(`TMDb has no film with ID ${id}. Check the number and try again.`);if(!r.ok)throw new Error(`TMDb details ${r.status}`);return r.json();}
+async function getMovieCredits(id,apiKey){try{const r=await fetch(`${TMDB}/movie/${id}/credits?api_key=${apiKey}`);if(!r.ok)return null;const d=await r.json();return d.crew?.find(c=>c.job==='Director')?.name||null;}catch{return null;}}
+async function fetchTmdbFields(id,apiKey){
+  const [details,director]=await Promise.all([getMovieDetails(id,apiKey),getMovieCredits(id,apiKey)]);
   return {
-    title,watch_date,watch_time,user_rating,
+    tmdb_id:String(details.id), tmdb_title:details.title||null,
     genres:details.genres?.map(g=>g.name)||[],runtime:details.runtime||null,
     language:details.original_language||null,popularity:details.popularity||null,
     release_year:details.release_date?details.release_date.slice(0,4):null,
     tmdb_rating:details.vote_average?parseFloat(details.vote_average.toFixed(1)):null,
-    director,country:details.production_countries?.[0]?.name||null,source
+    director,country:details.production_countries?.[0]?.name||null
   };
+}
+function isUnenriched(m){return !m.tmdb_id&&m.tmdb_rating==null&&!(m.genres||[]).length&&!m.runtime;}
+
+// opts: {tmdbId} use this exact film · {year} hint for title search · {skipSearch} caller already searched
+async function enrichMovieDoc(title,watch_date,watch_time,user_rating,source,apiKey,opts={}){
+  const base={title,watch_date,watch_time,user_rating,source};
+  let tmdbId=opts.tmdbId||null;
+  if(!tmdbId&&apiKey&&!opts.skipSearch){
+    const hit=await searchMovie(title,apiKey,opts.year).catch(()=>null);
+    if(hit)tmdbId=String(hit.id);
+  }
+  if(!tmdbId||!apiKey){
+    return {...base,genres:[],runtime:null,language:null,popularity:null,release_year:null,tmdb_rating:null,director:null,country:null};
+  }
+  return {...base,...await fetchTmdbFields(tmdbId,apiKey)};
+}
+
+// ──────────────────────────────────────────────
+//  LOG FORM — TMDb ID FALLBACK
+// ──────────────────────────────────────────────
+const TMDB_ID_HINT='Find the film on <strong>themoviedb.org</strong> and copy the link (or just the number in it). On Letterboxd, scroll to the bottom of the film page and click <strong>TMDB</strong> to get there.';
+function toggleLogTmdbField(force){
+  const f=$('log-tmdb-field');
+  const open=force!==undefined?force:f.style.display==='none';
+  f.style.display=open?'block':'none';
+  if(open)setTimeout(()=>$('log-tmdb-id').focus(),50);
+}
+function resetLogTmdb(){
+  $('log-tmdb-id').value='';$('log-tmdb-field').style.display='none';
+  const h=$('log-tmdb-hint');h.className='tmdb-hint';h.innerHTML=TMDB_ID_HINT;
+  logNoMatchAck=null;
 }
 
 // ──────────────────────────────────────────────
@@ -1626,6 +1735,7 @@ async function submitLogEntry(){
   const rr=$('log-rating').value;
   const user_rating=rr!==''?parseFloat(rr):null;
   const isTheatre=$('log-is-theatre').checked;
+  const idInput=$('log-tmdb-id').value.trim();
 
   if(!title){showError('Please enter a movie title.');return;}
   if(!watch_date){showError('Please select a watch date.');return;}
@@ -1638,13 +1748,41 @@ async function submitLogEntry(){
   }
 
   const apiKey=getApiKey();
+  if(idInput&&!apiKey){showError('Set your TMDb key first (top-right) to use a TMDb ID.');return;}
   const btn=$('log-submit-btn'),st=$('log-status');
-  btn.disabled=true;st.textContent=apiKey?'Fetching from TMDb…':'Saving…';
+  btn.disabled=true;logInFlight=true;st.textContent=apiKey?'Finding it on TMDb…':'Saving…';
 
   try{
-    const movie=await enrichMovieDoc(title,watch_date,watch_time,user_rating,'manual',apiKey);
+    // 1. Work out which TMDb film this is — a pasted ID wins; otherwise search by title.
+    let tmdbId=null;
+    if(apiKey){
+      if(idInput){
+        tmdbId=await resolveTmdbId(idInput,apiKey);
+      }else{
+        const hit=await searchMovie(title,apiKey).catch(()=>null);
+        if(hit)tmdbId=String(hit.id);
+        else if(logNoMatchAck!==title.toLowerCase()){
+          // Not found: stop and offer the TMDb ID box. Clicking Log Movie again saves without details.
+          logNoMatchAck=title.toLowerCase();
+          toggleLogTmdbField(true);
+          const h=$('log-tmdb-hint');h.className='tmdb-hint warn';
+          h.innerHTML=`Couldn't find <strong>${esc(title)}</strong> on TMDb by its title. Paste its TMDb ID or link above, then click <strong>Log Movie</strong> again. (Or click <strong>Log Movie</strong> again without an ID to save it without TMDb details.)`;
+          st.textContent='';
+          return;
+        }
+      }
+      st.textContent='Fetching details from TMDb…';
+    }
+
+    const movie=await enrichMovieDoc(title,watch_date,watch_time,user_rating,'manual',apiKey,{tmdbId,skipSearch:true});
     if(logTags.length)movie.tags=[...logTags];
-    if(pendingWatchlistLink)movie.watchlistAddedOn=pendingWatchlistLink.addedOn;
+
+    // 2. Watchlist link — either the "Log as Watched" button, or an automatic title match.
+    let wlItem=null;
+    if(pendingWatchlistLink){movie.watchlistAddedOn=pendingWatchlistLink.addedOn;wlItem=pendingWatchlistLink;}
+    else{const auto=loadWatchlistData().find(w=>watchlistMatches(w,movie));if(auto){movie.watchlistAddedOn=auto.addedOn;wlItem=auto;}}
+
+    st.textContent='Saving…';
     let movieRef=null;
     if(firebaseReady&&moviesCol){
       movieRef=await saveToFirestore(movie);
@@ -1684,17 +1822,23 @@ async function submitLogEntry(){
       }
     }
 
-    showSuccess(isTheatre?`"${title}" logged with theatre visit ✓`:`"${title}" logged and enriched ✓`);
-    if(pendingWatchlistLink){removeFromWatchlist(pendingWatchlistLink.id);pendingWatchlistLink=null;}
+    if(wlItem)removeFromWatchlist(wlItem.id);
+    pendingWatchlistLink=null;
+
+    let msg=isTheatre?`"${title}" logged with theatre visit ✓`:(movie.tmdb_id?`"${title}" logged and enriched ✓`:`"${title}" logged (no TMDb details) ✓`);
+    if(movie.tmdb_title&&normTitle(movie.tmdb_title)!==normTitle(title))msg+=` · matched "${movie.tmdb_title}"${movie.release_year?' ('+movie.release_year+')':''}`;
+    if(wlItem)msg+=' · removed from watchlist';
+    showSuccess(msg);
     ['log-title','log-date','log-time','log-rating'].forEach(id=>$(id).value='');
     resetTheatreLogForm();
     resetLogTags();
+    resetLogTmdb();
     st.textContent='';
     if(!firebaseReady&&$('dashboard-section').style.display==='none'){hide('upload-section');$('dashboard-section').style.display='block';buildDashboard();}
   }catch(err){
     if(!err.message?.includes('Firestore'))showError('Error: '+err.message);
     st.textContent='';
-  }finally{btn.disabled=false;}
+  }finally{btn.disabled=false;logInFlight=false;}
 }
 
 // ──────────────────────────────────────────────
@@ -1724,15 +1868,17 @@ function parseCSV(text){
   const nameCol=headers.findIndex(h=>['name','title','movie'].some(k=>h.includes(k)));
   const dateCol=headers.findIndex(h=>h.includes('date'));
   const ratingCol=headers.findIndex(h=>h.includes('rating'));
+  const yearCol=headers.findIndex(h=>h==='year');
   const movies=[];
   for(let i=1;i<lines.length;i++){
     const cols=splitCSVLine(lines[i]);
     const title=nameCol>=0?cols[nameCol]?.trim():null;if(!title)continue;
     const watch_date=dateCol>=0?cols[dateCol]?.trim():null;
     const rr=ratingCol>=0?cols[ratingCol]?.trim():null;
+    const yr=yearCol>=0?cols[yearCol]?.trim():null;
     let user_rating=null;
     if(rr&&!isNaN(parseFloat(rr))){const r=parseFloat(rr);user_rating=r<=5?r*2:r;}
-    movies.push({title,watch_date,watch_time:null,user_rating,source:'csv'});
+    movies.push({title,watch_date,watch_time:null,user_rating,source:'csv',year:/^\d{4}$/.test(yr||'')?yr:null});
   }
   return movies;
 }
@@ -1741,20 +1887,30 @@ function splitCSVLine(line){const res=[];let q=false,cur='';for(const ch of line
 async function fetchAllMovies(parsed,apiKey){
   const total=parsed.length,circ=339.3;
   const circle=$('progress-circle');
-  for(let i=0;i<total;i++){
-    const m=parsed[i];
-    const pct=Math.round(((i+1)/total)*100);
-    $('progress-pct').textContent=pct+'%';
-    $('progress-current').textContent=`(${i+1}/${total}) ${m.title}`;
-    circle.style.strokeDashoffset=circ-circ*pct/100;
-    try{
-      const doc=await enrichMovieDoc(m.title,m.watch_date,m.watch_time,m.user_rating,m.source||'csv',apiKey);
-      if(firebaseReady&&moviesCol)await saveToFirestore(doc);else{doc._id='local_'+Date.now()+'_'+i;enrichedData.push(doc);saveFallback();}
-    }catch(err){console.warn('Error:',m.title,err.message);}
-    await new Promise(r=>setTimeout(r,180));
-  }
+  let unmatched=0;
+  logInFlight=true;
+  try{
+    for(let i=0;i<total;i++){
+      const m=parsed[i];
+      const pct=Math.round(((i+1)/total)*100);
+      $('progress-pct').textContent=pct+'%';
+      $('progress-current').textContent=`(${i+1}/${total}) ${m.title}`;
+      circle.style.strokeDashoffset=circ-circ*pct/100;
+      try{
+        const doc=await enrichMovieDoc(m.title,m.watch_date,m.watch_time,m.user_rating,m.source||'csv',apiKey,{year:m.year});
+        if(!doc.tmdb_id)unmatched++;
+        if(firebaseReady&&moviesCol)await saveToFirestore(doc);else{doc._id='local_'+Date.now()+'_'+i;enrichedData.push(doc);saveFallback();}
+      }catch(err){console.warn('Error:',m.title,err.message);}
+      await new Promise(r=>setTimeout(r,180));
+    }
+  }finally{logInFlight=false;}
   hide('progress-section');
   if(!firebaseReady){$('dashboard-section').style.display='block';buildDashboard();}
+  const removed=reconcileWatchlist({silent:true});
+  let msg=`Imported ${total} film${total!==1?'s':''}.`;
+  if(unmatched)msg+=` ${unmatched} couldn't be matched on TMDb — click "Add TMDb ID" next to them in the table.`;
+  if(removed.length)msg+=` ${removed.length} removed from your watchlist.`;
+  showSuccess(msg);
 }
 
 // ──────────────────────────────────────────────
@@ -1793,6 +1949,7 @@ function buildDashboard(){
   }
   populateFilterDropdowns();
   applyFilters();
+  reconcileWatchlist();
 }
 
 // ──────────────────────────────────────────────
@@ -1815,10 +1972,10 @@ function buildPersona(data){
   const sw=hi!==null?(hi<-1?'strict':hi<0?'slightly strict':hi>1?'generous':'balanced'):'measured';
   const nw=pt==='niche'?'niche-oriented':'mainstream-aligned';
   const ew=es!==null?(es>=0.6?'highly exploratory':es>=0.3?'moderately exploratory':'preference-driven'):'focused';
-  const gw=gb?`a strong preference for <strong>${gb.highest}</strong>`:'eclectic taste';
+  const gw=gb?`a strong preference for <strong>${esc(gb.highest)}</strong>`:'eclectic taste';
   const cw=cz.pct>=70?`${cz.pct}% of your films fall in your comfort genres`:`${cz.pct}% genre concentration`;
   $('persona-desc').innerHTML=`You are a <strong>${sw}</strong>, <strong>${nw}</strong> viewer with ${gw} and <strong>${ew}</strong> genre choices. ${cw}.`;
-  $('persona-tags').innerHTML=tags.map(t=>`<span class="persona-tag" style="color:${t.color};border-color:${t.color};background:${t.color}18">${t.text}</span>`).join('');
+  $('persona-tags').innerHTML=tags.map(t=>`<span class="persona-tag" style="color:${t.color};border-color:${t.color};background:${t.color}18">${esc(t.text)}</span>`).join('');
 }
 
 // ──────────────────────────────────────────────
@@ -1857,7 +2014,7 @@ function buildInsights(data){
   const hi=calcHarshnessIndex(valid);
   if(hi!==null){const lbl=hi<0?'Strict Critic':'Generous Viewer';const d=hi<0?`You rate films <strong>${Math.abs(hi)} pts</strong> below avg viewers.`:`You rate films <strong>${hi} pts</strong> above avg viewers.`;const c=hi<0?'var(--accent3)':'var(--accent)';grid.insertAdjacentHTML('beforeend',insightHTML({name:'Harshness Index',value:(hi>0?'+':'')+hi,badge:lbl,badgeBg:hi<0?'rgba(46,184,114,.1)':'rgba(0,113,227,.1)',badgeColor:c,desc:d,color:c}));}
   const gb=calcGenreBias(valid);
-  if(gb)grid.insertAdjacentHTML('beforeend',insightHTML({name:'Genre Bias',value:gb.highest,badge:'Detected',badgeBg:'rgba(255,149,0,.1)',badgeColor:'var(--accent2)',desc:`You favour <strong>${gb.highest}</strong> and underrate <strong>${gb.lowest}</strong>.`,color:'var(--accent2)'}));
+  if(gb)grid.insertAdjacentHTML('beforeend',insightHTML({name:'Genre Bias',value:esc(gb.highest),badge:'Detected',badgeBg:'rgba(255,149,0,.1)',badgeColor:'var(--accent2)',desc:`You favour <strong>${esc(gb.highest)}</strong> and underrate <strong>${esc(gb.lowest)}</strong>.`,color:'var(--accent2)'}));
   const es=calcExplorationScore(valid);
   if(es!==null){const arch=es>=0.6?'Highly Exploratory':es>=0.3?'Balanced Viewer':'Preference-Driven';const c=es>=0.6?'var(--accent)':es>=0.3?'var(--accent2)':'var(--accent3)';grid.insertAdjacentHTML('beforeend',insightHTML({name:'Exploration Score',value:es.toFixed(2),badge:arch,badgeBg:'rgba(255,255,255,.04)',badgeColor:c,desc:es>=0.6?'Wide genre palette — a true explorer.':es>=0.3?'Healthy mix of familiar and new territory.':'Deep loyalty to a core set of genres.',color:c}));}
   const pt=calcPopularityTaste(valid);
@@ -1865,27 +2022,24 @@ function buildInsights(data){
   const cz=calcComfortZone(valid);
   const czL=cz.pct>=70?'Strong Comfort Zone':cz.pct>=40?'Balanced Range':'Highly Exploratory';
   const czC=cz.pct>=70?'var(--accent3)':cz.pct>=40?'var(--accent2)':'var(--accent)';
-  grid.insertAdjacentHTML('beforeend',`<div class="insight-card" style="--insight-color:${czC}"><div class="insight-header"><span class="insight-name">Comfort Zone</span><span class="insight-badge" style="background:rgba(255,255,255,.04);color:${czC}">${czL}</span></div><div class="insight-value">${cz.pct}%</div><div class="comfort-bar-wrap"><div class="comfort-bar-fill" style="width:${cz.pct}%"></div></div><div class="insight-desc"><strong>${cz.pct}%</strong> of films in: ${cz.top3.map(g=>`<strong>${g}</strong>`).join(', ')}.</div></div>`);
+  grid.insertAdjacentHTML('beforeend',`<div class="insight-card" style="--insight-color:${czC}"><div class="insight-header"><span class="insight-name">Comfort Zone</span><span class="insight-badge" style="background:rgba(255,255,255,.04);color:${czC}">${czL}</span></div><div class="insight-value">${cz.pct}%</div><div class="comfort-bar-wrap"><div class="comfort-bar-fill" style="width:${cz.pct}%"></div></div><div class="insight-desc"><strong>${cz.pct}%</strong> of films in: ${cz.top3.map(g=>`<strong>${esc(g)}</strong>`).join(', ')}.</div></div>`);
   const bcy=calcBestCinemaYear(valid);
-  if(bcy)grid.insertAdjacentHTML('beforeend',insightHTML({name:'Best Cinema Year',value:bcy.year,badge:`Avg ${bcy.avg} · ${bcy.count} films`,badgeBg:'rgba(0,113,227,.08)',badgeColor:'var(--accent)',desc:`You consistently rate films from <strong>${bcy.year}</strong> the highest — your golden era of cinema.`,color:'var(--accent)'}));
+  if(bcy)grid.insertAdjacentHTML('beforeend',insightHTML({name:'Best Cinema Year',value:esc(bcy.year),badge:`Avg ${bcy.avg} · ${bcy.count} films`,badgeBg:'rgba(0,113,227,.08)',badgeColor:'var(--accent)',desc:`You consistently rate films from <strong>${esc(bcy.year)}</strong> the highest — your golden era of cinema.`,color:'var(--accent)'}));
   const pace=calcWatchPace(valid);
   if(pace!==null){const label=pace>=8?'Prolific Watcher':pace>=4?'Regular Viewer':'Occasional Viewer';const c=pace>=8?'var(--accent)':pace>=4?'var(--accent2)':'var(--muted)';grid.insertAdjacentHTML('beforeend',insightHTML({name:'Watch Pace',value:pace+'/mo',badge:label,badgeBg:'rgba(255,149,0,.08)',badgeColor:c,desc:`You average <strong>${pace} films per month</strong>. ${pace>=8?'A dedicated cinephile schedule.':pace>=4?'A consistent viewing habit.':'Film is a treat, not a routine.'}`,color:c}));}
   const dl=calcDirectorLoyalty(valid);
-  if(dl&&dl.count>=2)grid.insertAdjacentHTML('beforeend',insightHTML({name:'Director Loyalty',value:dl.name.split(' ').pop(),badge:`${dl.count} films · ${dl.pct}%`,badgeBg:'rgba(46,184,114,.08)',badgeColor:'var(--accent3)',desc:`<strong>${dl.name}</strong> is your most-watched director with <strong>${dl.count} films</strong> — ${dl.pct}% of your log.`,color:'var(--accent3)'}));
+  if(dl&&dl.count>=2)grid.insertAdjacentHTML('beforeend',insightHTML({name:'Director Loyalty',value:esc(dl.name.split(' ').pop()),badge:`${dl.count} films · ${dl.pct}%`,badgeBg:'rgba(46,184,114,.08)',badgeColor:'var(--accent3)',desc:`<strong>${esc(dl.name)}</strong> is your most-watched director with <strong>${dl.count} films</strong> — ${dl.pct}% of your log.`,color:'var(--accent3)'}));
   const theatreCount=valid.filter(m=>isTheatreMovie(m._id)).length;
   if(theatreCount>=1){const pct=Math.round(theatreCount/valid.length*100);grid.insertAdjacentHTML('beforeend',insightHTML({name:'Theatre Ratio',value:pct+'%',badge:`${theatreCount} of ${valid.length}`,badgeBg:'rgba(0,113,227,.08)',badgeColor:'var(--accent)',desc:`<strong>${pct}%</strong> of your logged films were seen on the big screen. See the Theatres tab for the full breakdown.`,color:'var(--accent)'}));}
   const mr=calcMostRewatched(valid);
-  if(mr)grid.insertAdjacentHTML('beforeend',insightHTML({name:'Most Rewatched',value:mr.count+'x',badge:mr.count>=4?'Obsession':mr.count>=3?'Favourite':'Rewatched',badgeBg:'rgba(255,149,0,.08)',badgeColor:'var(--accent2)',desc:`You've logged <strong>${mr.title}</strong> ${mr.count} times.`,color:'var(--accent2)'}));
+  if(mr)grid.insertAdjacentHTML('beforeend',insightHTML({name:'Most Rewatched',value:mr.count+'x',badge:mr.count>=4?'Obsession':mr.count>=3?'Favourite':'Rewatched',badgeBg:'rgba(255,149,0,.08)',badgeColor:'var(--accent2)',desc:`You've logged <strong>${esc(mr.title)}</strong> ${mr.count} times.`,color:'var(--accent2)'}));
   const fd=calcFavouriteDecade(valid);
   if(fd)grid.insertAdjacentHTML('beforeend',insightHTML({name:'Favourite Decade',value:fd.decade+'s',badge:`${fd.pct}% of films`,badgeBg:'rgba(46,184,114,.08)',badgeColor:'var(--accent3)',desc:`The <strong>${fd.decade}s</strong> is your most-watched decade with <strong>${fd.count} films</strong>.`,color:'var(--accent3)'}));
   const wg=calcWatchlistGap(valid);
-  if(wg)grid.insertAdjacentHTML('beforeend',insightHTML({name:'Watchlist Patience',value:wg.avg+(wg.avg===1?' day':' days'),badge:`${wg.count} tracked`,badgeBg:'rgba(0,113,227,.08)',badgeColor:'var(--accent)',desc:`On average you wait <strong>${wg.avg} days</strong> after adding a film before watching it. Longest: <strong>${wg.longest.days}d</strong> for <strong>${wg.longest.title}</strong> · Fastest: <strong>${wg.fastest.days}d</strong> for <strong>${wg.fastest.title}</strong>.`,color:'var(--accent)'}));
+  if(wg)grid.insertAdjacentHTML('beforeend',insightHTML({name:'Watchlist Patience',value:wg.avg+(wg.avg===1?' day':' days'),badge:`${wg.count} tracked`,badgeBg:'rgba(0,113,227,.08)',badgeColor:'var(--accent)',desc:`On average you wait <strong>${wg.avg} days</strong> after adding a film before watching it. Longest: <strong>${wg.longest.days}d</strong> for <strong>${esc(wg.longest.title)}</strong> · Fastest: <strong>${wg.fastest.days}d</strong> for <strong>${esc(wg.fastest.title)}</strong>.`,color:'var(--accent)'}));
 }
 function insightHTML({name,value,badge,badgeBg,badgeColor,desc,color}){return `<div class="insight-card" style="--insight-color:${color}"><div class="insight-header"><span class="insight-name">${name}</span><span class="insight-badge" style="background:${badgeBg};color:${badgeColor}">${badge}</span></div><div class="insight-value">${value}</div><div class="insight-desc">${desc}</div></div>`;}
 
-// ──────────────────────────────────────────────
-//  HEATMAP
-// ──────────────────────────────────────────────
 // ──────────────────────────────────────────────
 //  WATCH STREAK CALENDAR
 // ──────────────────────────────────────────────
@@ -1970,7 +2124,7 @@ function renderYearCalendar(){
     if(!c.inYear)return `<div class="streak-cal-cell" style="background:transparent;cursor:default;"></div>`;
     if(c.dateStr>todayStr)return `<div class="streak-cal-cell" style="background:transparent;cursor:default;" title="${fmtDateShort(c.dateStr)} — hasn't happened yet"></div>`;
     const tip=c.count?`${fmtDateShort(c.dateStr)} — ${c.titles.join(', ')}`:fmtDateShort(c.dateStr);
-    return `<div class="streak-cal-cell" style="background:${streakColor(c.count)}" title="${tip.replace(/"/g,'&quot;')}" onclick="jumpToMonth(${calendarYear},${c.month})"></div>`;
+    return `<div class="streak-cal-cell" style="background:${streakColor(c.count)}" title="${esc(tip)}" onclick="jumpToMonth(${calendarYear},${c.month})"></div>`;
   }).join('');
   // month labels: first column where each new month begins, with its own correct month index baked in
   const monthLabels=[];
@@ -2024,11 +2178,14 @@ function renderMonthCalendar(){
     const count=info?info.count:0;
     const bg=streakColor(count);
     const tip=count?`${fmtDateShort(dateStr)} — ${info.titles.join(', ')}`:fmtDateShort(dateStr);
-    html+=`<div class="streak-month-cell ${count?'has-data':''}" style="background:${bg}" title="${tip.replace(/"/g,'&quot;')}">${day}${count?`<span class="smc-count">${count} film${count!==1?'s':''}</span>`:''}</div>`;
+    html+=`<div class="streak-month-cell ${count?'has-data':''}" style="background:${bg}" title="${esc(tip)}">${day}${count?`<span class="smc-count">${count} film${count!==1?'s':''}</span>`:''}</div>`;
   }
   $('streak-month-grid').innerHTML=html;
 }
 
+// ──────────────────────────────────────────────
+//  HEATMAP
+// ──────────────────────────────────────────────
 function buildHeatmap(data){const wt=data.filter(m=>m.watch_time&&m.watch_date&&m.watch_date!=='—');const c=$('heatmap-container');if(wt.length>=3)buildRealHeatmap(wt,c);else buildDayBar(data,c);}
 function buildRealHeatmap(data,con){
   const days=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
@@ -2120,7 +2277,7 @@ function renderTagsTable(){
     tbody.innerHTML=rows.map(r=>{
       const rc=r.avg==null?'':r.avg>=7?'rating-high':r.avg>=4?'rating-mid':'rating-low';
       return `<tr>
-        <td style="font-weight:500;">${r.tag}</td>
+        <td style="font-weight:500;">${esc(r.tag)}</td>
         <td style="color:var(--muted);">${r.count}</td>
         <td>${r.avg!=null?`<span class="rating-pill ${rc}">${r.avg}</span>`:'<span style="color:var(--muted)">—</span>'}</td>
       </tr>`;
@@ -2173,31 +2330,33 @@ function buildTable(data){
   sorted.forEach((m,i)=>{
     const rc=m.user_rating>=7?'rating-high':m.user_rating>=4?'rating-mid':'rating-low';
     const tc=m.tmdb_rating>=7?'rating-high':m.tmdb_rating>=5?'rating-mid':'rating-low';
-    const gt=(m.genres||[]).slice(0,3).map(g=>`<span class="genre-tag">${g}</span>`).join('');
-    const tg=(m.tags||[]).map(t=>`<span class="film-tag">${t}</span>`).join('');
+    const gt=(m.genres||[]).slice(0,3).map(g=>`<span class="genre-tag">${esc(g)}</span>`).join('');
+    const tg=(m.tags||[]).map(t=>`<span class="film-tag">${esc(t)}</span>`).join('');
     const src=m.source==='manual'?'<span style="color:var(--accent2);font-size:9px;letter-spacing:0.2px;">MANUAL</span>':'<span style="color:var(--muted);font-size:9px;letter-spacing:0.2px;">CSV</span>';
     const theatreBadge=isTheatreMovie(m._id)?` <span class="theatre-badge" title="Watched in a theatre">${ICONS.film} THEATRE</span>`:'';
     const rwCount=m.title?(titleCounts[m.title.trim().toLowerCase()]||1):1;
     const rewatchBadge=rwCount>1?` <span class="theatre-badge" style="color:var(--accent2);border-color:rgba(255,149,0,.25);background:rgba(255,149,0,.06);" title="Logged ${rwCount} times">×${rwCount}</span>`:'';
     const id=m._id||'';
-    const safeTitle=(m.title||'').replace(/'/g,"\\'");
+    const tmdbCell=m.tmdb_rating!=null
+      ?`<span class="rating-pill ${tc}">${esc(m.tmdb_rating)}</span>`
+      :(isUnenriched(m)?`<button class="no-tmdb-btn" onclick="openEditModal(${jsArg(id)},true)" title="Not matched on TMDb — click to paste its TMDb ID">Add TMDb ID</button>`:'<span style="color:var(--muted)">—</span>');
     tbody.insertAdjacentHTML('beforeend',`<tr>
       <td style="color:var(--muted)">${i+1}</td>
-      <td style="font-weight:500;max-width:150px;overflow:hidden;text-overflow:ellipsis">${m.title}${rewatchBadge}</td>
-      <td style="color:var(--muted);max-width:120px;overflow:hidden;text-overflow:ellipsis">${m.director||'—'}</td>
-      <td style="color:var(--muted)">${m.watch_date||'—'}${m.watch_time?` <span style="opacity:.5">${m.watch_time}</span>`:''}</td>
-      <td style="color:var(--muted)">${m.release_year||'—'}</td>
-      <td>${m.user_rating!=null?`<span class="rating-pill ${rc}">${m.user_rating}</span>`:'<span style="color:var(--muted)">—</span>'}</td>
-      <td>${m.tmdb_rating!=null?`<span class="rating-pill ${tc}">${m.tmdb_rating}</span>`:'<span style="color:var(--muted)">—</span>'}</td>
-      <td style="color:var(--muted)">${m.runtime?m.runtime+' min':'—'}</td>
-      <td style="color:var(--muted)">${langName(m.language)}</td>
-      <td style="color:var(--muted);max-width:100px;overflow:hidden;text-overflow:ellipsis">${m.country||'—'}</td>
+      <td style="font-weight:500;max-width:150px;overflow:hidden;text-overflow:ellipsis">${esc(m.title)}${rewatchBadge}</td>
+      <td style="color:var(--muted);max-width:120px;overflow:hidden;text-overflow:ellipsis">${esc(m.director||'—')}</td>
+      <td style="color:var(--muted)">${esc(m.watch_date||'—')}${m.watch_time?` <span style="opacity:.5">${esc(m.watch_time)}</span>`:''}</td>
+      <td style="color:var(--muted)">${esc(m.release_year||'—')}</td>
+      <td>${m.user_rating!=null?`<span class="rating-pill ${rc}">${esc(m.user_rating)}</span>`:'<span style="color:var(--muted)">—</span>'}</td>
+      <td>${tmdbCell}</td>
+      <td style="color:var(--muted)">${m.runtime?esc(m.runtime)+' min':'—'}</td>
+      <td style="color:var(--muted)">${esc(langName(m.language))}</td>
+      <td style="color:var(--muted);max-width:100px;overflow:hidden;text-overflow:ellipsis">${esc(m.country||'—')}</td>
       <td>${gt||'<span style="color:var(--muted)">—</span>'}</td>
       <td style="max-width:140px;">${tg||'<span style="color:var(--muted);font-size:10px;">—</span>'}</td>
       <td>${src}${theatreBadge}</td>
       <td style="display:flex;gap:6px;">
-        <button class="action-btn" onclick="openEditModal('${id}')">${ICONS.edit} Edit</button>
-        <button class="action-btn" onclick="deleteFilm('${id}','${safeTitle}')" style="color:var(--accent3);" onmouseover="this.style.borderColor='var(--accent3)'" onmouseout="this.style.borderColor='var(--border)'">${ICONS.close}</button>
+        <button class="action-btn" onclick="openEditModal(${jsArg(id)})">${ICONS.edit} Edit</button>
+        <button class="action-btn" onclick="deleteFilm(${jsArg(id)},${jsArg(m.title||'')})" style="color:var(--accent3);" onmouseover="this.style.borderColor='var(--accent3)'" onmouseout="this.style.borderColor='var(--border)'">${ICONS.close}</button>
       </td>
     </tr>`);
   });
@@ -2210,14 +2369,27 @@ let editingId=null, editTags=[];
 let logTags=[];
 const TAG_PRESETS=['Favourite','Rewatch','Masterpiece','Overrated','Underrated','Disturbing','Feel-good','Slow burn','Mind-bending','Visually stunning','Boring','Cult classic','Hidden gem'];
 
-function renderLogTagsList(){$('log-tags-list').innerHTML=logTags.map((t,i)=>`<span class="tag-chip">${t}<button class="tag-chip-remove" onclick="removeLogTag(${i})" title="Remove">×</button></span>`).join('');}
-function renderLogTagPresets(){$('log-tags-presets').innerHTML=TAG_PRESETS.filter(p=>!logTags.includes(p)).map(p=>`<button class="tag-preset-btn" onclick="addLogPresetTag('${p}')">${p}</button>`).join('');}
+function renderLogTagsList(){$('log-tags-list').innerHTML=logTags.map((t,i)=>`<span class="tag-chip">${esc(t)}<button class="tag-chip-remove" onclick="removeLogTag(${i})" title="Remove">×</button></span>`).join('');}
+function renderLogTagPresets(){$('log-tags-presets').innerHTML=TAG_PRESETS.filter(p=>!logTags.includes(p)).map(p=>`<button class="tag-preset-btn" onclick="addLogPresetTag(${jsArg(p)})">${esc(p)}</button>`).join('');}
 function addLogTag(){const val=$('log-tag-input').value.trim();if(!val)return;if(logTags.includes(val)){showError(`Tag "${val}" already added.`);return;}if(logTags.length>=20){showError('Max 20 tags.');return;}logTags.push(val);$('log-tag-input').value='';renderLogTagsList();renderLogTagPresets();}
 function addLogPresetTag(tag){if(logTags.includes(tag))return;logTags.push(tag);renderLogTagsList();renderLogTagPresets();}
 function removeLogTag(i){logTags.splice(i,1);renderLogTagsList();renderLogTagPresets();}
 function resetLogTags(){logTags=[];renderLogTagsList();renderLogTagPresets();}
 
-function openEditModal(id){
+function setEditTmdbStatus(m){
+  const st=$('edit-tmdb-status');
+  if(m.tmdb_id){
+    st.className='tmdb-hint';
+    st.textContent=`Linked to TMDb${m.tmdb_title?': '+m.tmdb_title:''}${m.release_year?' ('+m.release_year+')':''}. Wrong film? Paste the right ID and click Fetch details.`;
+  }else if(isUnenriched(m)){
+    st.className='tmdb-hint warn';
+    st.textContent='This film has no TMDb details yet. Paste its TMDb ID or link and click Fetch details.';
+  }else{
+    st.className='tmdb-hint';
+    st.textContent='Matched by title. If the details look wrong, paste the correct TMDb ID and click Fetch details.';
+  }
+}
+function openEditModal(id,focusTmdb){
   const m=enrichedData.find(x=>x._id===id);if(!m)return;
   editingId=id;editTags=[...(m.tags||[])];
   $('edit-modal-subtitle').textContent=m.title;
@@ -2225,6 +2397,8 @@ function openEditModal(id){
   $('edit-rating').value=m.user_rating!=null?m.user_rating:'';$('edit-director').value=m.director||'';
   $('edit-year').value=m.release_year||'';$('edit-runtime').value=m.runtime||'';
   $('edit-country').value=m.country||'';$('edit-notes').value=m.notes||'';
+  $('edit-tmdb-id').value=m.tmdb_id||'';
+  setEditTmdbStatus(m);
   renderTagsList();renderTagPresets();
   const linked=screeningsData.find(s=>s.movieDocId===id);
   const noteEl=$('edit-screening-note');
@@ -2232,7 +2406,7 @@ function openEditModal(id){
   if(linked){
     const t=theatresData.find(x=>x._id===linked.theatreId);
     noteEl.style.display='block';
-    noteEl.innerHTML=`${ICONS.film} This film is linked to a theatre screening at <strong style="color:var(--text)">${t?t.name:'a theatre'}</strong>. Ticket, seat and format details live on the <a href="#" onclick="switchMainTab('theatres');closeEditModal();return false;">Theatres tab</a> — edit them there.`;
+    noteEl.innerHTML=`${ICONS.film} This film is linked to a theatre screening at <strong style="color:var(--text)">${esc(t?t.name:'a theatre')}</strong>. Ticket, seat and format details live on the <a href="#" onclick="switchMainTab('theatres');closeEditModal();return false;">Theatres tab</a> — edit them there.`;
     linkBlock.style.display='none';
   }else{
     noteEl.style.display='none';
@@ -2240,14 +2414,49 @@ function openEditModal(id){
     resetEditTheatreForm();
   }
   $('edit-modal').classList.add('open');document.body.style.overflow='hidden';
-  setTimeout(()=>$('edit-title').focus(),50);
+  setTimeout(()=>(focusTmdb?$('edit-tmdb-id'):$('edit-title')).focus(),50);
 }
 function closeEditModal(){$('edit-modal').classList.remove('open');document.body.style.overflow='';editingId=null;editTags=[];$('tag-input').value='';}
-function renderTagsList(){$('tags-list').innerHTML=editTags.map((t,i)=>`<span class="tag-chip">${t}<button class="tag-chip-remove" onclick="removeTag(${i})" title="Remove">×</button></span>`).join('');}
-function renderTagPresets(){$('tags-presets').innerHTML=TAG_PRESETS.filter(p=>!editTags.includes(p)).map(p=>`<button class="tag-preset-btn" onclick="addPresetTag('${p}')">${p}</button>`).join('');}
+function renderTagsList(){$('tags-list').innerHTML=editTags.map((t,i)=>`<span class="tag-chip">${esc(t)}<button class="tag-chip-remove" onclick="removeTag(${i})" title="Remove">×</button></span>`).join('');}
+function renderTagPresets(){$('tags-presets').innerHTML=TAG_PRESETS.filter(p=>!editTags.includes(p)).map(p=>`<button class="tag-preset-btn" onclick="addPresetTag(${jsArg(p)})">${esc(p)}</button>`).join('');}
 function addTag(){const val=$('tag-input').value.trim();if(!val)return;if(editTags.includes(val)){showError(`Tag "${val}" already added.`);return;}if(editTags.length>=20){showError('Max 20 tags.');return;}editTags.push(val);$('tag-input').value='';renderTagsList();renderTagPresets();}
 function addPresetTag(tag){if(editTags.includes(tag))return;editTags.push(tag);renderTagsList();renderTagPresets();}
 function removeTag(i){editTags.splice(i,1);renderTagsList();renderTagPresets();}
+
+// Edit modal → "Fetch details": pulls genres, director, runtime etc. from TMDb for an already-logged film.
+async function refetchFromTmdb(){
+  if(!editingId)return;
+  const apiKey=getApiKey();
+  if(!apiKey){showError('Set your TMDb key first (top-right).');return;}
+  const raw=$('edit-tmdb-id').value.trim();
+  const btn=$('edit-tmdb-btn'),st=$('edit-tmdb-status');
+  const id=editingId;
+  btn.disabled=true;st.className='tmdb-hint';st.textContent='Fetching from TMDb…';
+  try{
+    let tmdbId;
+    if(raw)tmdbId=await resolveTmdbId(raw,apiKey);
+    else{
+      const hit=await searchMovie($('edit-title').value.trim(),apiKey);
+      if(!hit)throw new Error('Still not found by title — paste the TMDb ID or link and try again.');
+      tmdbId=String(hit.id);
+    }
+    const fields=await fetchTmdbFields(tmdbId,apiKey);
+    const clean={};Object.entries(fields).forEach(([k,v])=>{if(v!==null&&v!==undefined)clean[k]=v;});
+    if(firebaseReady&&moviesCol){await moviesCol.doc(id).update(clean);}
+    else{const idx=enrichedData.findIndex(x=>x._id===id);if(idx>-1){enrichedData[idx]={...enrichedData[idx],...clean};saveFallback();buildDashboard();}}
+    if(editingId!==id)return; // modal was closed meanwhile
+    $('edit-tmdb-id').value=fields.tmdb_id;
+    $('edit-director').value=fields.director||'';
+    $('edit-year').value=fields.release_year||'';
+    $('edit-runtime').value=fields.runtime||'';
+    $('edit-country').value=fields.country||'';
+    st.className='tmdb-hint';
+    st.textContent=`✓ Linked to "${fields.tmdb_title}"${fields.release_year?' ('+fields.release_year+')':''} — genres, director, runtime, language and TMDb rating updated.`;
+    showSuccess(`TMDb details added for "${$('edit-title').value.trim()||fields.tmdb_title}" ✓`);
+  }catch(err){
+    st.className='tmdb-hint warn';st.textContent=err.message;
+  }finally{btn.disabled=false;}
+}
 
 async function saveEditModal(){
   if(!editingId)return;
@@ -2265,8 +2474,9 @@ async function saveEditModal(){
 async function deleteFromModal(){
   if(!editingId)return;
   const title=$('edit-title').value.trim()||'this film';
+  const id=editingId;
   closeEditModal();
-  await deleteFilm(editingId,title);
+  await deleteFilm(id,title);
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeEditModal();closeScreeningModal();}});
 
@@ -2293,7 +2503,7 @@ function renderTheatreMarkers(){
     const marker=L.circleMarker([t.lat,t.lng],{
       radius, color:'#0071e3', weight:2, fillColor:'#0071e3', fillOpacity:c===0?0.15:0.55
     });
-    marker.bindTooltip(`<strong>${t.name}</strong><br>${c} screening${c!==1?'s':''}`,{className:'theatre-tooltip',direction:'top'});
+    marker.bindTooltip(`<strong>${esc(t.name)}</strong><br>${c} screening${c!==1?'s':''}`,{className:'theatre-tooltip',direction:'top'});
     marker.on('click',()=>selectTheatre(t._id));
     marker.addTo(markersLayer);
   });
@@ -2319,7 +2529,7 @@ const fmtDateShort=d=>{if(!d)return'—';return new Date(d+'T00:00:00').toLocale
 
 function renderDrawer(theatreId){
   const t=theatresData.find(x=>x._id===theatreId);if(!t)return;
-  const own=screeningsData.filter(s=>s.theatreId===theatreId).sort((a,b)=>b.date.localeCompare(a.date));
+  const own=screeningsData.filter(s=>s.theatreId===theatreId).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
   const totalSpent=own.reduce((a,x)=>a+(x.ticketPrice||0),0);
   const uniqueScreens=new Set(own.map(x=>x.screen).filter(Boolean)).size;
   const firstDate=own.length?own.reduce((m,x)=>x.date<m?x.date:m,own[0].date):null;
@@ -2327,8 +2537,8 @@ function renderDrawer(theatreId){
   const maxCount=Math.max(1,...Object.values(fmtMap));
 
   let html=`
-    <div class="drawer-name">${t.name}</div>
-    <div class="drawer-addr">${t.address?t.address+'<br>':''}${t.city||''}</div>
+    <div class="drawer-name">${esc(t.name)}</div>
+    <div class="drawer-addr">${t.address?esc(t.address)+'<br>':''}${esc(t.city||'')}</div>
     <div class="drawer-stats">
       <div class="drawer-stat"><div class="drawer-stat-val">${own.length}</div><div class="drawer-stat-label">VISITS</div></div>
       <div class="drawer-stat"><div class="drawer-stat-val">${uniqueScreens||'—'}</div><div class="drawer-stat-label">SCREENS</div></div>
@@ -2337,7 +2547,7 @@ function renderDrawer(theatreId){
     <div style="margin-top:10px;font-size:10.5px;color:var(--muted);">First visit: ${firstDate?fmtDateShort(firstDate):'—'}</div>
     <div class="drawer-section-label">FORMAT BREAKDOWN</div>`;
   Object.entries(fmtMap).forEach(([f,c])=>{
-    html+=`<div class="format-bar-row"><div class="format-bar-name">${f}</div><div class="format-bar-track"><div class="format-bar-fill" style="width:${Math.round(c/maxCount*100)}%"></div></div><div class="format-bar-count">${c}</div></div>`;
+    html+=`<div class="format-bar-row"><div class="format-bar-name">${esc(f)}</div><div class="format-bar-track"><div class="format-bar-fill" style="width:${Math.round(c/maxCount*100)}%"></div></div><div class="format-bar-count">${c}</div></div>`;
   });
   html+=`<div class="drawer-section-label">FILMS WATCHED HERE</div>`;
   if(!own.length){
@@ -2347,24 +2557,24 @@ function renderDrawer(theatreId){
       const expanded=expandedScreeningId===sc._id;
       const movie=enrichedData.find(m=>m._id===sc.movieDocId);
       html+=`<div class="drawer-screening">
-        <div class="drawer-screening-row" onclick="toggleScreeningExpand('${sc._id}')">
-          <div><div class="drawer-screening-title">${sc.title}</div><div class="drawer-screening-meta">${fmtDateShort(sc.date)} · ${sc.screen||'—'} · ${sc.format||'Regular'}${sc.ticketPrice?' · '+money(sc.ticketPrice):''}</div></div>
-          <button class="action-btn" onclick="event.stopPropagation();openScreeningModal('${sc._id}')">${ICONS.edit}</button>
+        <div class="drawer-screening-row" onclick="toggleScreeningExpand(${jsArg(sc._id)})">
+          <div><div class="drawer-screening-title">${esc(sc.title)}</div><div class="drawer-screening-meta">${fmtDateShort(sc.date)} · ${esc(sc.screen||'—')} · ${esc(sc.format||'Regular')}${sc.ticketPrice?' · '+money(sc.ticketPrice):''}</div></div>
+          <button class="action-btn" onclick="event.stopPropagation();openScreeningModal(${jsArg(sc._id)})">${ICONS.edit}</button>
         </div>`;
       if(expanded){
         html+=`<div class="drawer-screening-detail">
           <div class="dsd-row"><span class="dsd-label">DATE</span><span>${fmtDate(sc.date)}</span></div>
-          <div class="dsd-row"><span class="dsd-label">SCREEN</span><span>${sc.screen||'—'}</span></div>
-          <div class="dsd-row"><span class="dsd-label">FORMAT</span><span>${(sc.formats||[sc.format]).join(', ')}</span></div>
-          <div class="dsd-row"><span class="dsd-label">LANGUAGE</span><span>${sc.language||'—'}</span></div>
+          <div class="dsd-row"><span class="dsd-label">SCREEN</span><span>${esc(sc.screen||'—')}</span></div>
+          <div class="dsd-row"><span class="dsd-label">FORMAT</span><span>${esc((sc.formats||[sc.format]).join(', '))}</span></div>
+          <div class="dsd-row"><span class="dsd-label">LANGUAGE</span><span>${esc(sc.language||'—')}</span></div>
           <div class="dsd-row"><span class="dsd-label">TICKET</span><span>${sc.ticketPrice?money(sc.ticketPrice):'—'}</span></div>
           <div class="dsd-row"><span class="dsd-label">FOOD</span><span>${sc.foodSpend?money(sc.foodSpend):'—'}</span></div>
-          <div class="dsd-row"><span class="dsd-label">SEAT</span><span>${sc.seatNumber||'—'}</span></div>`;
+          <div class="dsd-row"><span class="dsd-label">SEAT</span><span>${esc(sc.seatNumber||'—')}</span></div>`;
         if(sc.userRating!=null){
-          html+=`<div><div class="dsd-row"><span class="dsd-label">YOUR RATING</span><span>${sc.userRating} / 10</span></div><div class="dsd-rating-bar"><div class="dsd-rating-fill" style="width:${sc.userRating*10}%"></div></div></div>`;
+          html+=`<div><div class="dsd-row"><span class="dsd-label">YOUR RATING</span><span>${esc(sc.userRating)} / 10</span></div><div class="dsd-rating-bar"><div class="dsd-rating-fill" style="width:${Number(sc.userRating)*10||0}%"></div></div></div>`;
         }
-        if(sc.notes)html+=`<div class="dsd-notes">"${sc.notes}"</div>`;
-        if(movie)html+=`<div style="font-size:11px;color:var(--accent2);cursor:pointer;" onclick="switchMainTab('analytics');openEditModal('${movie._id}')">View full film entry ↗</div>`;
+        if(sc.notes)html+=`<div class="dsd-notes">"${esc(sc.notes)}"</div>`;
+        if(movie)html+=`<div style="font-size:11px;color:var(--accent2);cursor:pointer;" onclick="switchMainTab('analytics');openEditModal(${jsArg(movie._id)})">View full film entry ↗</div>`;
         html+=`</div>`;
       }
       html+=`</div>`;
@@ -2379,7 +2589,7 @@ function toggleScreeningExpand(id){expandedScreeningId=expandedScreeningId===id?
 // ──────────────────────────────────────────────
 function buildLogbook(){
   const list=$('logbook-list');
-  const sorted=[...screeningsData].sort((a,b)=>b.date.localeCompare(a.date)||(b.loggedAt||'').localeCompare(a.loggedAt||''));
+  const sorted=[...screeningsData].sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.loggedAt||'').localeCompare(a.loggedAt||''));
   $('logbook-sub').textContent=`${screeningsData.length} screenings · ${theatresData.length} theatres`;
   if(!sorted.length){
     list.innerHTML=`<div class="logbook-empty">No screenings logged yet.<br>Hit + to log your first theatre visit.</div>`;
@@ -2388,10 +2598,10 @@ function buildLogbook(){
   list.innerHTML=sorted.map(sc=>{
     const t=theatresData.find(x=>x._id===sc.theatreId);
     const sel=sc.theatreId===selectedTheatreId?'selected':'';
-    return `<div class="logbook-row ${sel}" onclick="selectTheatre('${sc.theatreId}')">
-      <div class="logbook-row-title">${sc.title}</div>
-      <div class="logbook-row-meta">${fmtDate(sc.date)} · ${sc.format||'Regular'}${sc.ticketPrice?' · '+money(sc.ticketPrice):''}</div>
-      <div class="logbook-row-theatre">${t?t.name:'—'}</div>
+    return `<div class="logbook-row ${sel}" onclick="selectTheatre(${jsArg(sc.theatreId)})">
+      <div class="logbook-row-title">${esc(sc.title)}</div>
+      <div class="logbook-row-meta">${fmtDate(sc.date)} · ${esc(sc.format||'Regular')}${sc.ticketPrice?' · '+money(sc.ticketPrice):''}</div>
+      <div class="logbook-row-theatre">${esc(t?t.name:'—')}</div>
     </div>`;
   }).join('');
 }
@@ -2488,7 +2698,7 @@ function openScreeningModal(id){
 }
 function renderScreeningEditChips(){
   $('sc-edit-format-chips').innerHTML=formatOptions.map(f=>
-    `<div class="chip ${editScreeningFormats.includes(f)?'active':''}" onclick="toggleScreeningEditChip('${f.replace(/'/g,"\\'")}')">${f}</div>`
+    `<div class="chip ${editScreeningFormats.includes(f)?'active':''}" onclick="toggleScreeningEditChip(${jsArg(f)})">${esc(f)}</div>`
   ).join('');
 }
 function toggleScreeningEditChip(f){
@@ -2537,13 +2747,44 @@ const WATCHLIST_KEY='auteur_watchlist_v1';
 function loadWatchlistData(){try{return JSON.parse(localStorage.getItem(WATCHLIST_KEY)||'[]');}catch(e){return [];}}
 function saveWatchlistData(list){try{localStorage.setItem(WATCHLIST_KEY,JSON.stringify(list));}catch(e){}}
 
+// Title comparison that ignores case, punctuation, spacing and a trailing "(2015)".
+function normTitle(t){return splitTitleYear(t).name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'');}
+function shiftDateStr(s,days){if(!s)return'';const d=new Date(s+'T00:00:00');if(isNaN(d))return s;d.setDate(d.getDate()+days);return localDateStr(d);}
+// A logged film "ticks off" a watchlist item when the titles match and it was watched on/after the day it was added
+// (1 day of slack for time zones). Older watches don't count, so re-adding a film you want to rewatch still works.
+function watchlistMatches(w,m){
+  if(!w||!m||!w.title||!m.watch_date||m.watch_date==='—')return false;
+  if(w.addedOn&&m.watch_date<shiftDateStr(w.addedOn,-1))return false;
+  const k=normTitle(w.title);if(!k)return false;
+  return normTitle(m.title)===k||(!!m.tmdb_title&&normTitle(m.tmdb_title)===k);
+}
+// Removes any watchlist film you've since logged — however you logged it (form, CSV, or before this version).
+function reconcileWatchlist(opts={}){
+  if(logInFlight&&!opts.force)return [];
+  const list=loadWatchlistData();if(!list.length)return [];
+  const movies=[...enrichedData,...(opts.extra||[])];if(!movies.length)return [];
+  const removed=[];
+  const keep=list.filter(w=>{const hit=movies.find(m=>watchlistMatches(w,m));if(hit){removed.push({w,hit});return false;}return true;});
+  if(!removed.length)return [];
+  saveWatchlistData(keep);
+  removed.forEach(({w,hit})=>{
+    if(hit.watchlistAddedOn||!hit._id||!w.addedOn)return;
+    hit.watchlistAddedOn=w.addedOn; // feeds the "Watchlist Patience" insight
+    if(firebaseReady&&moviesCol&&!String(hit._id).startsWith('local_'))moviesCol.doc(hit._id).update({watchlistAddedOn:w.addedOn}).catch(e=>console.warn('watchlist link:',e.message));
+    else saveFallback();
+  });
+  renderWatchlist();
+  if(!opts.silent)showSuccess(removed.length===1?`"${removed[0].w.title}" ticked off your watchlist — you've logged it.`:`${removed.length} films ticked off your watchlist — you've logged them.`);
+  return removed;
+}
+
 function addToWatchlist(){
   const title=$('wl-title').value.trim();
   const notes=$('wl-notes').value.trim();
   if(!title){showError('Enter a film title first.');return;}
   const list=loadWatchlistData();
-  if(list.some(w=>w.title.toLowerCase()===title.toLowerCase())){showError(`"${title}" is already on your watchlist.`);return;}
-  list.unshift({id:'wl_'+Date.now(),title,notes:notes||null,addedOn:new Date().toISOString().slice(0,10)});
+  if(list.some(w=>normTitle(w.title)===normTitle(title))){showError(`"${title}" is already on your watchlist.`);return;}
+  list.unshift({id:'wl_'+Date.now(),title,notes:notes||null,addedOn:localDateStr(new Date())});
   saveWatchlistData(list);
   $('wl-title').value='';$('wl-notes').value='';
   renderWatchlist();
@@ -2560,7 +2801,7 @@ function moveWatchlistToLog(id){
   showEntryPanel();switchTab('log'); // clears any stale pendingWatchlistLink first
   pendingWatchlistLink={id:item.id,addedOn:item.addedOn};
   $('log-title').value=item.title;
-  $('log-date').value=new Date().toISOString().slice(0,10);
+  $('log-date').value=localDateStr(new Date());
   setTimeout(()=>$('log-rating').focus(),100);
   showSuccess(`"${item.title}" moved to log — fill in your rating and hit Log Movie. It'll leave your watchlist once saved.`);
 }
@@ -2572,13 +2813,13 @@ function renderWatchlist(){
   grid.innerHTML=list.map(w=>`
     <div style="background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:18px 20px;display:flex;flex-direction:column;gap:10px;">
       <div>
-        <div style="font-family:var(--font-head);font-weight:700;font-size:15px;">${w.title}</div>
-        <div style="font-size:10.5px;color:var(--muted);margin-top:3px;">Added ${w.addedOn}</div>
-        ${w.notes?`<div style="font-size:11.5px;color:var(--muted);margin-top:6px;font-style:italic;">"${w.notes}"</div>`:''}
+        <div style="font-family:var(--font-head);font-weight:700;font-size:15px;">${esc(w.title)}</div>
+        <div style="font-size:10.5px;color:var(--muted);margin-top:3px;">Added ${esc(w.addedOn)}</div>
+        ${w.notes?`<div style="font-size:11.5px;color:var(--muted);margin-top:6px;font-style:italic;">"${esc(w.notes)}"</div>`:''}
       </div>
       <div style="display:flex;gap:8px;">
-        <button class="ctrl-btn" style="flex:1;display:inline-flex;align-items:center;justify-content:center;gap:5px;" onclick="moveWatchlistToLog('${w.id}')">${ICONS.check} Log as Watched</button>
-        <button class="action-btn" onclick="removeFromWatchlist('${w.id}')" style="color:var(--accent2);">${ICONS.close}</button>
+        <button class="ctrl-btn" style="flex:1;display:inline-flex;align-items:center;justify-content:center;gap:5px;" onclick="moveWatchlistToLog(${jsArg(w.id)})">${ICONS.check} Log as Watched</button>
+        <button class="action-btn" onclick="removeFromWatchlist(${jsArg(w.id)})" style="color:var(--accent2);">${ICONS.close}</button>
       </div>
     </div>`).join('');
 }
@@ -2590,6 +2831,7 @@ function renderWatchlist(){
   updateKeyChip();updateMapKeyChip();
   renderFormatChips();
   renderLogTagsList();renderLogTagPresets();
+  $('log-tmdb-hint').innerHTML=TMDB_ID_HINT;
   hide('upload-section');
   $('dashboard-section').style.display='block';
   buildDashboard();
